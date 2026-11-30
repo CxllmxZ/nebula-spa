@@ -100,7 +100,6 @@ interface LineWebhookBody {
 interface Ctx {
   token: string;
   enabled: boolean;
-  fallbackOwnerId: string | undefined;
   /** Day 43 — Google Sheets ของร้าน (ไม่ตั้ง = ไม่ส่ง) */
   sheets: SheetsConfig;
 }
@@ -143,7 +142,6 @@ export async function POST(request: Request) {
   const handlerCtx: Ctx = {
     token: env.LINE_CHANNEL_ACCESS_TOKEN,
     enabled: env.LINE_ENABLED === "true",
-    fallbackOwnerId: env.LINE_OWNER_USER_ID,
     sheets: sheetsConfigFrom(env),
   };
 
@@ -272,7 +270,7 @@ async function handleLeave(event: LineEventBase, ctx: Ctx) {
 
   // leave ไม่มี reply token → ต้อง push หาเจ้าของ (นับโควตา 1)
   const settings = await getLineSettings();
-  const ownerId = settings.ownerLineUserId ?? ctx.fallbackOwnerId;
+  const ownerId = settings.ownerLineUserId;
   if (!ownerId) return;
 
   await pushLineText(
@@ -395,7 +393,6 @@ async function handlePostback(event: LinePostbackEvent, ctx: Ctx) {
     {
       token: ctx.token,
       enabled: ctx.enabled,
-      fallbackOwnerId: ctx.fallbackOwnerId,
     },
   );
 }
@@ -435,7 +432,6 @@ async function handleReason(
       {
         token: ctx.token,
         enabled: ctx.enabled,
-        fallbackOwnerId: ctx.fallbackOwnerId,
       },
     );
   }

@@ -47,7 +47,6 @@ export type BookingEvent =
 export interface NotifyEnv {
   token: string;
   enabled: boolean;
-  fallbackOwnerId?: string; // env LINE_OWNER_USER_ID — ใช้ถ้ายังไม่ผูก #owner
 }
 
 /** สร้าง NotifyEnv จาก Cloudflare env — อ่าน env ที่เดียว */
@@ -55,7 +54,6 @@ export function notifyEnvFrom(env: CloudflareEnv): NotifyEnv {
   return {
     token: env.LINE_CHANNEL_ACCESS_TOKEN,
     enabled: env.LINE_ENABLED === "true",
-    fallbackOwnerId: env.LINE_OWNER_USER_ID || undefined,
   };
 }
 
@@ -68,7 +66,7 @@ export async function notifyBookingEvent(
   env: NotifyEnv,
 ): Promise<void> {
   const settings = await getLineSettings();
-  const ownerId = settings.ownerLineUserId ?? env.fallbackOwnerId;
+  const ownerId = settings.ownerLineUserId;
   const ownerOn = !!ownerId && settings.ownerNotifyEnabled;
 
   if (event.type === "reschedule_request") {

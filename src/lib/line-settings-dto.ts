@@ -4,7 +4,6 @@
  * ไม่ส่ง LINE user ID / group ID ออกไป — ส่งแค่สถานะ
  */
 
-import { getCloudflareContext } from "@opennextjs/cloudflare";
 import type { LineSettings } from "@/lib/db/schema";
 import { getLineSettings } from "@/lib/db/queries/line";
 import { toBangkokIsoString } from "@/lib/datetime";
@@ -13,6 +12,7 @@ export interface LineSettingsDTO {
   owner: {
     linked: boolean;
     /** ยังไม่ผูก #owner แต่มี LINE_OWNER_USER_ID ใน env → ยังได้แจ้งเตือนอยู่ */
+    /** เลิกใช้แล้ว (Day 44 ลบ env fallback) — เป็น false เสมอ คงไว้ไม่ให้ UI พัง */
     usingFallback: boolean;
     notifyEnabled: boolean;
   };
@@ -55,9 +55,8 @@ export function toLineSettingsDTO(
   };
 }
 
-/** ใช้ใน Server Component — อ่าน settings + เช็ค env fallback */
+/** ใช้ใน Server Component */
 export async function getLineSettingsDTO(): Promise<LineSettingsDTO> {
-  const { env } = await getCloudflareContext({ async: true });
   const settings = await getLineSettings();
-  return toLineSettingsDTO(settings, !!env.LINE_OWNER_USER_ID);
+  return toLineSettingsDTO(settings, false);
 }

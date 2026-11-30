@@ -47,7 +47,7 @@ export async function runMorningSummary(
   if (!settings.summaryEnabled) return skip("summary disabled");
 
   // ปลายทาง: กลุ่ม → หลุด → เจ้าของ / ไม่ได้ใช้กลุ่ม → ไม่ส่ง
-  const ownerId = settings.ownerLineUserId ?? env.fallbackOwnerId;
+  const ownerId = settings.ownerLineUserId;
   let to: { id: string; kind: "group" | "owner" } | null = null;
   if (settings.staffGroupStatus === "linked" && settings.staffGroupId) {
     to = { id: settings.staffGroupId, kind: "group" };
