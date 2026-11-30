@@ -56,6 +56,7 @@ function createAuth(
               type: "string",
               required: true,
               defaultValue: "staff", // default = ปลอดภัย (สิทธิ์น้อยสุด)
+              input: false, // ไม่ให้ user แก้เอง (admin เท่านั้น)
             },
           },
         },
