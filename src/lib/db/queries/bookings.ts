@@ -168,32 +168,42 @@ export async function createBooking(
     .where(eq(bookings.customerPhone, input.customerPhone));
   const customerBookingNo = previous + 1;
 
-  // ─── Step 5-6: Generate code + insert (retry on collision) ─
+  // ─── Step 5-6: Generate code + atomic insert (Day 44) ─────
+  // เช็คชน + INSERT ใน SQL คำสั่งเดียว (INSERT ... SELECT ... WHERE NOT EXISTS)
+  // → 2 คนกดจองช่วงเดียวกันพร้อมกัน ได้แค่คนเดียว (D1 รันทีละคำสั่ง)
+  // Step 4 ด้านบนยังเก็บไว้ = ตอบเร็วกรณีปกติ / ตัวนี้ = ด่านจริงกัน race
   for (let attempt = 0; attempt < CODE_RETRY_ATTEMPTS; attempt++) {
     const code = generateBookingCode();
 
     try {
+      const id = await insertIfSlotFree({
+        code,
+        customerName: input.customerName,
+        customerPhone: input.customerPhone,
+        serviceId: service.id,
+        startsAt,
+        endsAt,
+        // Snapshot — booking record must survive service price changes
+        durationMin: service.durationMin,
+        price: service.price,
+        notes: input.notes ?? null,
+        customerBookingNo,
+      });
+
+      if (id === null) {
+        // อีกคนจองช่วงนี้ไปก่อนเสี้ยววินาที
+        throw new BookingError("SLOT_CONFLICT", "ช่วงเวลานี้ถูกจองไปแล้ว");
+      }
+
       const [booking] = await db
-        .insert(bookings)
-        .values({
-          code,
-          customerName: input.customerName,
-          customerPhone: input.customerPhone,
-          serviceId: service.id,
-          startsAt,
-          endsAt,
-          // Snapshot — booking record must survive service price changes
-          durationMin: service.durationMin,
-          price: service.price,
-          status: "confirmed",
-          notes: input.notes ?? null,
-          customerBookingNo,
-        })
-        .returning();
+        .select()
+        .from(bookings)
+        .where(eq(bookings.id, id))
+        .limit(1);
 
       return { booking, serviceName: service.name };
     } catch (err) {
-      // SQLite unique constraint violation → retry
+      // SQLite unique constraint violation (code ซ้ำ) → retry
       if (isUniqueViolation(err) && attempt < CODE_RETRY_ATTEMPTS - 1) {
         continue;
       }
@@ -263,6 +273,60 @@ export async function getBookingByCode(
 function addDays(date: string, days: number): string {
   const [y, m, d] = date.split("-").map(Number);
   return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+}
+
+/** สถานะที่ไม่กินช่วงเวลา — ต้องตรงกับ NON_BLOCKING_STATUSES ใน availability.ts */
+const NON_BLOCKING = ["cancelled", "no-show"] as const;
+
+const toSec = (d: Date) => Math.floor(d.getTime() / 1000);
+
+/**
+ * INSERT เฉพาะเมื่อไม่มีคิว active ที่ทับช่วงเวลา — SQL คำสั่งเดียว (atomic)
+ * @returns id ที่สร้าง หรือ null ถ้าชน
+ *
+ * raw SQL → ต้องแปลง Date เป็นวินาทีเอง + เติม updated_at เอง
+ * (schema: updated_at ใช้ $defaultFn ฝั่งแอป ไม่มี DB default)
+ */
+async function insertIfSlotFree(v: {
+  code: string;
+  customerName: string;
+  customerPhone: string;
+  serviceId: number;
+  startsAt: Date;
+  endsAt: Date;
+  durationMin: number;
+  price: number;
+  notes: string | null;
+  customerBookingNo: number;
+}): Promise<number | null> {
+  const db = await getDb();
+  const startsSec = toSec(v.startsAt);
+  const endsSec = toSec(v.endsAt);
+  const nowSec = toSec(new Date());
+
+  const rows = await db.all<{ id: number }>(sql`
+    INSERT INTO bookings (
+      code, customer_name, customer_phone, service_id,
+      starts_at, ends_at, duration_min, price,
+      status, notes, customer_booking_no, updated_at
+    )
+    SELECT
+      ${v.code}, ${v.customerName}, ${v.customerPhone}, ${v.serviceId},
+      ${startsSec}, ${endsSec}, ${v.durationMin}, ${v.price},
+      'confirmed', ${v.notes}, ${v.customerBookingNo}, ${nowSec}
+    WHERE NOT EXISTS (
+      SELECT 1 FROM bookings
+      WHERE starts_at < ${endsSec}
+        AND ends_at > ${startsSec}
+        AND status NOT IN (${sql.join(
+          NON_BLOCKING.map((s) => sql`${s}`),
+          sql`, `,
+        )})
+    )
+    RETURNING id
+  `);
+
+  return rows[0]?.id ?? null;
 }
 
 /**
