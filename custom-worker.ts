@@ -47,6 +47,8 @@ const ANONYMIZE_AFTER_DAYS = 183; // ~6 เดือน
 interface Env {
   CRON_SECRET?: string;
   [key: string]: unknown;
+  BOOK_LOOKUP_LIMITER?: RateLimiterLike;
+  LINE_LINK_LIMITER?: RateLimiterLike;
 }
 
 type PreCheck = { run: true } | { run: false; reason: string };
@@ -176,8 +178,69 @@ async function runMorningSummaryTick(
   }
 }
 
+// ─────────────────────────────────────────────────────────────
+// Day 45 — Rate limit (Workers Rate Limiting binding)
+// ทำก่อนปลุก Next → request ที่โดนบล็อกไม่กิน CPU ของแอป
+// binding ไม่มี / error → ปล่อยผ่าน (fail open) — ไม่ทำให้เว็บล่มเพราะตัวกัน
+// ─────────────────────────────────────────────────────────────
+
+interface RateLimiterLike {
+  limit(opts: { key: string }): Promise<{ success: boolean }>;
+}
+
+/** /book/A3F9K2 (รหัส 6 ตัว) — ไม่รวม /book เฉยๆ (หน้าเลือกบริการ) */
+const BOOK_CODE_PATH = /^\/book\/[A-Za-z0-9]{6}\/?$/;
+
+async function rateLimitGuard(
+  request: Request,
+  env: Env,
+): Promise<Response | null> {
+  const { pathname } = new URL(request.url);
+
+  let limiter: RateLimiterLike | undefined;
+  if (BOOK_CODE_PATH.test(pathname)) limiter = env.BOOK_LOOKUP_LIMITER;
+  else if (pathname === "/api/line/link") limiter = env.LINE_LINK_LIMITER;
+  else return null;
+
+  if (!limiter) return null;
+
+  const ip = request.headers.get("cf-connecting-ip") ?? "unknown";
+  try {
+    const { success } = await limiter.limit({ key: ip });
+    if (success) return null;
+  } catch (err) {
+    console.error("[ratelimit] check failed — allowing", err);
+    return null;
+  }
+
+  console.warn("[ratelimit] blocked", { pathname });
+  const headers = { "Retry-After": "60" };
+  return pathname.startsWith("/api/")
+    ? Response.json(
+        { error: "ส่งคำขอถี่เกินไป กรุณารอสักครู่", code: "RATE_LIMITED" },
+        { status: 429, headers },
+      )
+    : new Response(
+        "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>" +
+          "<p style='font-family:sans-serif;padding:2rem;text-align:center'>" +
+          "เปิดหน้านี้ถี่เกินไป กรุณารอ 1 นาทีแล้วลองใหม่</p>",
+        {
+          status: 429,
+          headers: { ...headers, "Content-Type": "text/html; charset=utf-8" },
+        },
+      );
+}
+
 export default {
-  fetch: handler.fetch,
+  async fetch(
+    request: Request,
+    env: Env,
+    ctx: { waitUntil(p: Promise<unknown>): void },
+  ) {
+    const limited = await rateLimitGuard(request, env);
+    if (limited) return limited;
+    return handler.fetch(request, env, ctx);
+  },
 
   async scheduled(
     controller: { cron: string },

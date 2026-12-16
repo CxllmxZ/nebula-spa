@@ -24,3 +24,18 @@ LINE_LOGIN_CHANNEL_ID = "2012343120"
 
 [triggers]
 crons = ["0 23,0-2 * * *", "0 20 1 * *"]
+
+# Day 45 — rate limit (ต่อ IP, ต่อ Cloudflare location — ค่าประมาณ)
+[[ratelimits]]
+name = "BOOK_LOOKUP_LIMITER"   # /book/[code] — กันสุ่มเดารหัสจอง
+namespace_id = "4501"
+  [ratelimits.simple]
+  limit = 20
+  period = 60
+
+[[ratelimits]]
+name = "LINE_LINK_LIMITER"     # /api/line/link — กันยิงผูก LINE ถี่ๆ
+namespace_id = "4502"
+  [ratelimits.simple]
+  limit = 10
+  period = 60
